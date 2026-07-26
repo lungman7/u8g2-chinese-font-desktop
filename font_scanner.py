@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import winreg
+import ctypes
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
@@ -114,6 +115,11 @@ CHINESE_STYLE_NAMES = {
     "oblique": "斜體",
 }
 
+REGISTRY_FONT_TYPE_SUFFIX = re.compile(
+    r"\s+\((?:TrueType|OpenType|All Res)\)\s*$",
+    flags=re.IGNORECASE,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class FontRecord:
@@ -151,11 +157,63 @@ def _font_directories() -> tuple[Path, ...]:
     )
 
 
-def _registry_font_paths() -> set[Path]:
-    """從系統與使用者登錄取得已安裝字型檔案位置。
+def _traditional_chinese(text: str) -> str:
+    """使用 Windows 內建語系 API 將簡體字轉成繁體字。
+
+    這不需要額外安裝轉換套件；若個別舊版 Windows 無法轉換，則保留原字串，
+    避免字型掃描因名稱轉換失敗而中斷。
+    """
+    if not text:
+        return text
+    try:
+        # LCMAP_TRADITIONAL_CHINESE：把簡體中文字轉成繁體中文字。
+        buffer = ctypes.create_unicode_buffer(max(2, len(text) * 2 + 1))
+        length = ctypes.windll.kernel32.LCMapStringW(
+            0x0404,  # zh-TW
+            0x04000000,
+            text,
+            len(text),
+            buffer,
+            len(buffer),
+        )
+        converted = buffer.value if length else text
+        # Windows 對少數字型名稱採「字形相容」而保留簡體常用字，
+        # 再補正容易出現在字型名稱中的用字。
+        return converted.translate(str.maketrans({"云": "雲"}))
+    except (AttributeError, OSError, ValueError):
+        return text
+
+
+def _contains_cjk_text(text: str) -> bool:
+    """判斷名稱中是否至少含有一個 CJK 漢字。"""
+    return any(
+        start <= ord(character) <= end
+        for character in text
+        for start, end in CJK_RANGES
+    )
+
+
+def _registry_display_names(value_name: str) -> tuple[str, ...]:
+    """解析 Windows Fonts 視窗所使用的登錄顯示名稱。
+
+    TTC 字型集合常以「字型甲 & 字型乙 (TrueType)」登錄，因此會拆成多個
+    名稱，稍後依 font face 順序配對。
+    """
+    cleaned = REGISTRY_FONT_TYPE_SUFFIX.sub("", value_name).strip()
+    names = tuple(
+        _traditional_chinese(part.strip())
+        for part in re.split(r"\s*&\s*", cleaned)
+        if part.strip()
+    )
+    return names
+
+
+def _registry_font_entries() -> dict[Path, tuple[str, ...]]:
+    """從系統與使用者登錄取得字型路徑及 Windows Fonts 顯示名稱。
 
     登錄值可能是檔名、絕對路徑，甚至包含多個以 ``&`` 分隔的檔名；
-    本函式會逐一解析，並只保留確實存在的支援格式。
+    本函式會逐一解析，並只保留確實存在的支援格式。保留顯示名稱是為了
+    納入華康等舊字型：它們可正常顯示漢字，但 OpenType 語系標記不完整。
     """
 
     registry_locations = (
@@ -163,7 +221,7 @@ def _registry_font_paths() -> set[Path]:
         (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"),
     )
     directories = _font_directories()
-    results: set[Path] = set()
+    results: dict[Path, list[str]] = {}
 
     for hive, subkey in registry_locations:
         try:
@@ -171,12 +229,13 @@ def _registry_font_paths() -> set[Path]:
                 index = 0
                 while True:
                     try:
-                        _name, raw_value, _kind = winreg.EnumValue(key, index)
+                        value_name, raw_value, _kind = winreg.EnumValue(key, index)
                     except OSError:
                         break
                     index += 1
                     if not isinstance(raw_value, str):
                         continue
+                    display_names = _registry_display_names(value_name)
 
                     for raw_part in raw_value.split("&"):
                         part = os.path.expandvars(raw_part.strip().strip('"'))
@@ -188,19 +247,29 @@ def _registry_font_paths() -> set[Path]:
                         )
                         for resolved in candidates:
                             if resolved.suffix.casefold() in SUPPORTED_EXTENSIONS and resolved.is_file():
-                                results.add(resolved)
+                                stored = results.setdefault(resolved, [])
+                                for display_name in display_names:
+                                    if display_name not in stored:
+                                        stored.append(display_name)
                                 break
         except OSError:
             # 某些受管制的 Windows 帳號可能無法讀取其中一個登錄位置；
             # 仍可由另一個登錄位置與資料夾掃描取得字型。
             continue
 
-    return results
+    return {path: tuple(names) for path, names in results.items()}
 
 
-def installed_font_files() -> list[Path]:
+def _registry_font_paths() -> set[Path]:
+    """保留原有介面，傳回所有已登錄且可讀取的字型路徑。"""
+    return set(_registry_font_entries())
+
+
+def installed_font_files(
+    registry_entries: dict[Path, tuple[str, ...]] | None = None,
+) -> list[Path]:
     """合併登錄與標準字型資料夾，傳回所有可讀取的字型檔。"""
-    files = _registry_font_paths()
+    files = set(registry_entries if registry_entries is not None else _registry_font_paths())
     for directory in _font_directories():
         if not directory.is_dir():
             continue
@@ -297,13 +366,23 @@ def _contains_chinese(font: TTFont) -> bool:
     return any(start <= codepoint <= end for codepoint in cmap for start, end in CJK_RANGES)
 
 
-def _has_chinese_identity(font: TTFont, family: str, full_name: str) -> bool:
+def _has_chinese_identity(
+    font: TTFont,
+    family: str,
+    full_name: str,
+    windows_names: tuple[str, ...] = (),
+) -> bool:
     """排除僅「碰巧含漢字」的日文、韓文字型。
 
     CJK 共用漢字使日文字型與韓文字型也可能含「中文」等字碼，所以不能只看
     cmap。本函式再檢查 OpenType 中文語系名稱，並支援 Noto TC／Source Han
     等只在英文名稱標示地區的常見中文字型系列。
     """
+    # Windows Fonts 資料夾以繁體中文名稱登錄的字型，視為明確的中文字型。
+    # 仍須先通過 _contains_chinese，確保字型本身真的含有漢字字形。
+    if any(_contains_cjk_text(name) for name in windows_names):
+        return True
+
     name_table = font.get("name")
     if name_table is not None and any(
         record.platformID == 3 and record.langID in CHINESE_WINDOWS_LANG_IDS
@@ -315,22 +394,41 @@ def _has_chinese_identity(font: TTFont, family: str, full_name: str) -> bool:
     return any(re.search(rf"(^| ){re.escape(hint)}($| )", normalized) for hint in CHINESE_NAME_HINTS)
 
 
-def _records_from_faces(path: Path, faces: Iterable[TTFont]) -> list[FontRecord]:
+def _records_from_faces(
+    path: Path,
+    faces: Iterable[TTFont],
+    windows_names: tuple[str, ...] = (),
+) -> list[FontRecord]:
     """把一個字型檔中的所有中文字型面轉成 ``FontRecord``。"""
     records: list[FontRecord] = []
     for face_index, font in enumerate(faces):
-        if not _contains_chinese(font):
+        registered_as_chinese = any(_contains_cjk_text(name) for name in windows_names)
+        # 華康等舊 TTC 的 cmap 結構可由 Windows/FreeType 正常使用，但不完全
+        # 符合現代 OpenType 驗證規則；Windows 已用中文名稱登錄時不再誤刪。
+        if not registered_as_chinese and not _contains_chinese(font):
             continue
         english_family = _debug_name(font, 1) or path.stem
         english_style = _debug_name(font, 2) or "Regular"
         english_full_name = _debug_name(font, 4) or f"{english_family} {english_style}".strip()
-        if not _has_chinese_identity(font, english_family, english_full_name):
+        if not _has_chinese_identity(font, english_family, english_full_name, windows_names):
             continue
         localized_family = _localized_chinese_name(font, 16, 1)
+        raw_windows_display_name = (
+            windows_names[face_index]
+            if face_index < len(windows_names)
+            else (windows_names[0] if windows_names else "")
+        )
+        windows_display_name = (
+            raw_windows_display_name
+            if _contains_cjk_text(raw_windows_display_name)
+            else ""
+        )
         display_name = (
             localized_family
+            or windows_display_name
             or _fallback_chinese_family(english_family, english_full_name, path)
         )
+        display_name = _traditional_chinese(display_name)
         style_source = english_style
         if english_style.casefold() in {"regular", "normal"}:
             weight_match = re.search(
@@ -345,7 +443,7 @@ def _records_from_faces(path: Path, faces: Iterable[TTFont]) -> list[FontRecord]
                 display_name=display_name,
                 # 英文 family 保留給搜尋與內部測試；使用者看到的是 display_name。
                 family=english_family,
-                style=_localized_style(font, style_source),
+                style=_traditional_chinese(_localized_style(font, style_source)),
                 path=path,
                 face_index=face_index,
             )
@@ -353,19 +451,22 @@ def _records_from_faces(path: Path, faces: Iterable[TTFont]) -> list[FontRecord]
     return records
 
 
-def inspect_font_file(path: Path) -> list[FontRecord]:
+def inspect_font_file(
+    path: Path,
+    windows_names: tuple[str, ...] = (),
+) -> list[FontRecord]:
     """解析單一 TTF／OTF／TTC，損壞或不支援的字型會安全略過。"""
     try:
         if path.suffix.casefold() == ".ttc":
             collection = TTCollection(path, lazy=True)
             try:
-                return _records_from_faces(path, collection.fonts)
+                return _records_from_faces(path, collection.fonts, windows_names)
             finally:
                 collection.close()
 
         font = TTFont(path, lazy=True)
         try:
-            return _records_from_faces(path, (font,))
+            return _records_from_faces(path, (font,), windows_names)
         finally:
             font.close()
     except (OSError, TTLibError, AssertionError, KeyError):
@@ -379,14 +480,15 @@ def scan_chinese_fonts(
 
     掃描會在 GUI 的背景執行緒執行，避免解析數百個字型時畫面凍結。
     """
-    files = installed_font_files()
+    registry_entries = _registry_font_entries()
+    files = installed_font_files(registry_entries)
     by_key: dict[str, FontRecord] = {}
     total = len(files)
 
     for position, path in enumerate(files, start=1):
         if progress_callback:
             progress_callback(position, total, path)
-        for record in inspect_font_file(path):
+        for record in inspect_font_file(path, registry_entries.get(path, ())):
             by_key.setdefault(record.key, record)
 
     return sorted(

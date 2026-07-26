@@ -54,10 +54,33 @@ class GlyphRenderer:
         self.threshold = threshold
         self._glyph_cache: dict[str, Image.Image] = {}
         self._supported = supported_codepoints(record)
+        self._validation_font: ImageFont.FreeTypeFont | None = None
 
     def missing_characters(self, characters: list[str]) -> list[str]:
         """列出選定字型 cmap 不支援的字元；空白不視為缺字。"""
-        return [char for char in characters if char != " " and ord(char) not in self._supported]
+        if self._supported:
+            return [char for char in characters if char != " " and ord(char) not in self._supported]
+
+        # 部分舊版繁體中文字型可由 Windows FreeType 正常顯示，但 fontTools
+        # 會因其早期 Big5 cmap 結構而無法建立 Unicode 集合。此時直接比較
+        # Pillow 實際取得的字形與「不存在字元」字形，仍可安全判斷。
+        if self._validation_font is None:
+            self._validation_font = ImageFont.truetype(
+                str(self.record.path),
+                max(32, self.size * 2),
+                index=self.record.face_index,
+            )
+
+        def signature(character: str) -> tuple[tuple[int, int], bytes]:
+            mask = self._validation_font.getmask(character, mode="L")
+            return mask.size, bytes(mask)
+
+        missing_signature = signature("\U0010FFFF")
+        return [
+            character
+            for character in characters
+            if character != " " and signature(character) == missing_signature
+        ]
 
     def rasterize(self, character: str) -> Image.Image:
         """產生單一字元的 N×N 單色圖，並快取以加速預覽重繪。"""

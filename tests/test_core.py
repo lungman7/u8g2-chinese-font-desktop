@@ -42,6 +42,13 @@ class CoreIntegrationTest(unittest.TestCase):
                 for record in self.fonts),
             "下拉選單中的每個中文字型都應含有中文顯示名稱",
         )
+        displayed_names = {record.display_name for record in self.fonts}
+        self.assertIn("華康中明體", displayed_names)
+        self.assertTrue(
+            all("华" not in record.combo_text and "体" not in record.combo_text
+                for record in self.fonts),
+            "下拉選單名稱必須使用繁體中文",
+        )
 
     def test_generate_u8g2_header(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
