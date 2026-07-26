@@ -202,6 +202,22 @@ def _wrap_header(
 ) -> str:
     """在官方轉換結果前加入 Arduino 使用步驟與來源說明。"""
     preview = text.replace("*/", "* /").replace("\r", " ").replace("\n", " ")[:120]
+    chinese_characters = [
+        character
+        for character in unique_characters(text)
+        if any(start <= ord(character) <= end for start, end in (
+            (0x3400, 0x4DBF),
+            (0x4E00, 0x9FFF),
+            (0xF900, 0xFAFF),
+        ))
+    ]
+    if chinese_characters:
+        chinese_comment = "\n".join(
+            f" *   - {character}  U+{ord(character):04X}"
+            for character in chinese_characters
+        )
+    else:
+        chinese_comment = " *   （本次輸入未包含中文字）"
     font_name = record.combo_text.replace("*/", "* /")[:120]
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     return f"""#pragma once
@@ -212,6 +228,8 @@ def _wrap_header(
  * 字型檔案：{record.path.name}（face index {record.face_index}）
  * 點陣大小：{size} x {size}
  * 收錄文字：{preview}
+ * 收錄中文字（已去除重複字元）：
+{chinese_comment}
  *
  * Arduino 使用步驟：
  *   1. 將本 .h 放在 Arduino sketch（.ino）同一個資料夾。

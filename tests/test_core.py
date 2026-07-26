@@ -37,6 +37,11 @@ class CoreIntegrationTest(unittest.TestCase):
         self.assertNotIn("malgun gothic", families)
         self.assertNotIn("ms gothic", families)
         self.assertIn("microsoft jhenghei", families)
+        self.assertTrue(
+            all(any("\u3400" <= character <= "\u9fff" for character in record.combo_text)
+                for record in self.fonts),
+            "下拉選單中的每個中文字型都應含有中文顯示名稱",
+        )
 
     def test_generate_u8g2_header(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -51,6 +56,8 @@ class CoreIntegrationTest(unittest.TestCase):
             content = output.read_text(encoding="utf-8")
             self.assertIn("const uint8_t u8g2_font_zh_test_16", content)
             self.assertIn("#pragma once", content)
+            self.assertIn("收錄中文字（已去除重複字元）", content)
+            self.assertIn("- 中  U+4E2D", content)
             self.assertEqual(result.glyph_count, 3)
             self.assertGreater(result.byte_count, 100)
 

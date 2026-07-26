@@ -48,8 +48,8 @@ class FontToolApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1240x820")
-        self.minsize(1040, 700)
+        self.geometry("1180x760")
+        self.minsize(960, 620)
         self.configure(bg=BACKGROUND)
 
         self.all_fonts: list[FontRecord] = []
@@ -151,12 +151,52 @@ class FontToolApp(tk.Tk):
             relief="flat",
         )
         main.pack(fill="both", expand=True, padx=22, pady=22)
-        self.control_panel = ttk.Frame(main, style="Panel.TFrame", padding=24)
+        # 左欄分成「可捲動設定內容」與「固定底部動作區」；即使螢幕較矮，
+        # 產生按鈕仍會固定顯示，不會被推到視窗外。
+        self.control_shell = tk.Frame(main, bg=PANEL)
+        self.control_footer = tk.Frame(self.control_shell, bg=PANEL)
+        self.control_footer.pack(side="bottom", fill="x", padx=20, pady=(10, 18))
+        control_body = tk.Frame(self.control_shell, bg=PANEL)
+        control_body.pack(side="top", fill="both", expand=True)
+        self.control_canvas = tk.Canvas(
+            control_body,
+            bg=PANEL,
+            highlightthickness=0,
+            bd=0,
+        )
+        control_scrollbar = ttk.Scrollbar(
+            control_body,
+            orient="vertical",
+            command=self.control_canvas.yview,
+        )
+        self.control_canvas.configure(yscrollcommand=control_scrollbar.set)
+        control_scrollbar.pack(side="right", fill="y")
+        self.control_canvas.pack(side="left", fill="both", expand=True)
+        self.control_panel = ttk.Frame(self.control_canvas, style="Panel.TFrame", padding=20)
+        self.control_canvas_window = self.control_canvas.create_window(
+            (0, 0),
+            window=self.control_panel,
+            anchor="nw",
+        )
+        self.control_panel.bind(
+            "<Configure>",
+            lambda _event: self.control_canvas.configure(
+                scrollregion=self.control_canvas.bbox("all")
+            ),
+        )
+        self.control_canvas.bind(
+            "<Configure>",
+            lambda event: self.control_canvas.itemconfigure(
+                self.control_canvas_window,
+                width=event.width,
+            ),
+        )
         self.guide_panel = ttk.Frame(main, style="Guide.TFrame", padding=24)
-        main.add(self.control_panel, minsize=580, stretch="always")
+        main.add(self.control_shell, minsize=540, stretch="always")
         main.add(self.guide_panel, minsize=400, stretch="always")
 
         self._build_controls()
+        self._build_control_footer()
         self._build_guide()
 
     def _section_heading(self, parent: tk.Widget, number: str, subtitle: str, title: str, bg: str) -> None:
@@ -241,29 +281,37 @@ class FontToolApp(tk.Tk):
         self.variable_var = tk.StringVar(value="u8g2_font_zh_custom_24")
         ttk.Entry(variable_box, textvariable=self.variable_var).pack(fill="x", pady=(6, 0))
 
-        preview_header = tk.Frame(panel, bg=INK)
-        preview_header.pack(fill="x", pady=(16, 0))
+        # 標題列與 256×128 預覽外框同為 258 像素寬（含 1 px 邊框），
+        # 不再橫跨整個設定欄。
+        preview_block = tk.Frame(panel, bg=PANEL)
+        preview_block.pack(anchor="center", pady=(16, 0))
+        preview_header = tk.Frame(preview_block, bg=INK, width=258, height=30)
+        preview_header.pack()
+        preview_header.pack_propagate(False)
         tk.Label(
             preview_header,
-            text="OLED 128 × 64 實際像素模擬",
+            text="OLED 128 × 64 模擬",
             bg=INK,
             fg="white",
             font=("Microsoft JhengHei UI", 9, "bold"),
-        ).pack(side="left", padx=10, pady=7)
+        ).pack(side="left", padx=8, pady=6)
         self.preview_meta = tk.Label(
             preview_header,
-            text="尚未選擇字型",
+            text="24 × 24",
             bg=INK,
             fg=ACID,
             font=("Microsoft JhengHei UI", 8),
         )
-        self.preview_meta.pack(side="right", padx=10)
+        self.preview_meta.pack(side="right", padx=8)
 
-        self.preview_label = tk.Label(panel, bg="#05090D", bd=1, relief="solid")
+        self.preview_label = tk.Label(preview_block, bg="#05090D", bd=1, relief="solid")
         # 不讓 Label 隨視窗撐大；它的外框就等於 256×128 模擬面板本身。
-        self.preview_label.pack(anchor="center")
+        self.preview_label.pack()
         self._show_blank_preview("正在掃描中文字型…")
 
+    def _build_control_footer(self) -> None:
+        """建立永遠可見的產生按鈕與狀態列。"""
+        panel = self.control_footer
         self.generate_button = ttk.Button(
             panel,
             text="產生並儲存 .h 字型庫",
@@ -271,7 +319,7 @@ class FontToolApp(tk.Tk):
             command=self.generate_font_file,
             state="disabled",
         )
-        self.generate_button.pack(fill="x", pady=(16, 0))
+        self.generate_button.pack(fill="x")
         self.status_label = ttk.Label(panel, text="所有處理均在這台電腦完成。", style="Hint.TLabel")
         self.status_label.pack(anchor="w", pady=(8, 0))
 
@@ -479,7 +527,7 @@ class FontToolApp(tk.Tk):
         self.preview_photo = ImageTk.PhotoImage(scaled)
         self.preview_label.configure(image=self.preview_photo, text="")
         self.preview_meta.configure(
-            text=f"128×64 px｜{self.size_var.get()}×{self.size_var.get()}｜{self.selected_record.display_name}"
+            text=f"{self.size_var.get()} × {self.size_var.get()}"
         )
 
     def _arduino_code(self) -> str:

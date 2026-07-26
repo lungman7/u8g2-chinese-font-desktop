@@ -60,6 +60,60 @@ CHINESE_NAME_HINTS = (
     "han serif",
 )
 
+# 部分 Windows 內建字型只在 name table 提供英文名稱；這裡補上官方常用的
+# 中文名稱，確保下拉選單不會因字型檔中缺少中文名稱而退回英文顯示。
+CHINESE_FAMILY_FALLBACKS = {
+    "dfkai-sb": "標楷體",
+    "fzshuti": "方正舒體",
+    "fzyaoti": "方正姚體",
+    "lisu": "隸書",
+    "microsoft jhenghei": "微軟正黑體",
+    "microsoft jhenghei ui": "微軟正黑體 UI",
+    "microsoft yahei": "微軟雅黑體",
+    "microsoft yahei ui": "微軟雅黑體 UI",
+    "mingliu": "細明體",
+    "mingliu_hkscs": "細明體 HKSCS",
+    "mingliu_mscs": "細明體 MSCS",
+    "noto sans hk": "香港 Noto 黑體",
+    "noto sans tc": "繁體中文 Noto 黑體",
+    "noto serif hk": "香港 Noto 明體",
+    "noto serif tc": "繁體中文 Noto 明體",
+    "notosanshk": "香港 Noto 黑體",
+    "notosanstc": "繁體中文 Noto 黑體",
+    "notoserifhk": "香港 Noto 明體",
+    "notoseriftc": "繁體中文 Noto 明體",
+    "nsimsun": "新宋體",
+    "pmingliu": "新細明體",
+    "simsun": "宋體",
+    "stcaiyun": "華文彩雲",
+    "stfangsong": "華文仿宋",
+    "sthupo": "華文琥珀",
+    "stkaiti": "華文楷體",
+    "stliti": "華文隸書",
+    "stsong": "華文宋體",
+    "stxihei": "華文細黑",
+    "stxingkai": "華文行楷",
+    "stxinwei": "華文新魏",
+    "stzhongsong": "華文中宋",
+    "youyuan": "幼圓",
+}
+
+CHINESE_STYLE_NAMES = {
+    "regular": "一般",
+    "normal": "一般",
+    "bold": "粗體",
+    "semibold": "半粗體",
+    "demibold": "半粗體",
+    "medium": "中等",
+    "light": "細體",
+    "extralight": "特細體",
+    "thin": "極細體",
+    "black": "特粗體",
+    "heavy": "特粗體",
+    "italic": "斜體",
+    "oblique": "斜體",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class FontRecord:
@@ -165,6 +219,70 @@ def _debug_name(font: TTFont, name_id: int) -> str:
     return value.strip() if value else ""
 
 
+def _localized_chinese_name(font: TTFont, *name_ids: int) -> str:
+    """依台灣、香港、澳門、中國、新加坡順序取得 OpenType 中文名稱。
+
+    OpenType 的同一個名稱可同時有多個語系版本；不能使用 ``getDebugName``，
+    因為它通常會挑到英文。無法解碼的舊字型名稱會略過，再交由後備表處理。
+    """
+    name_table = font.get("name")
+    if name_table is None:
+        return ""
+    language_order = (0x0404, 0x0C04, 0x1404, 0x0804, 0x1004, 0x0004)
+    for name_id in name_ids:
+        for language_id in language_order:
+            for record in name_table.names:
+                if record.nameID != name_id or record.langID != language_id:
+                    continue
+                try:
+                    value = record.toUnicode().strip()
+                except (UnicodeError, AttributeError):
+                    continue
+                # 有些字型雖標成中文語系，內容仍完全是英文；這種名稱不能
+                # 滿足中文選單需求，因此繼續尋找或使用中文後備名稱。
+                if value and any(
+                    start <= ord(character) <= end
+                    for character in value
+                    for start, end in CJK_RANGES
+                ):
+                    return value
+    return ""
+
+
+def _fallback_chinese_family(family: str, full_name: str, path: Path) -> str:
+    """把缺少中文中繼資料的常見中文字型對應為中文顯示名稱。"""
+    candidates = (family, full_name, path.stem)
+    normalized = [
+        re.sub(r"[^a-z0-9_]+", " ", candidate.casefold()).strip()
+        for candidate in candidates
+    ]
+    # 先比對較長名稱，避免「Microsoft JhengHei UI」被較短系列名稱截走。
+    for key in sorted(CHINESE_FAMILY_FALLBACKS, key=len, reverse=True):
+        pattern = rf"(^| ){re.escape(key)}($| )"
+        if any(re.search(pattern, value) for value in normalized):
+            return CHINESE_FAMILY_FALLBACKS[key]
+    # 理論上只有極少數第三方字型會走到這裡；仍以中文標籤呈現，
+    # 檔名保留在狀態列供使用者辨識實際來源。
+    return "其他中文字型"
+
+
+def _localized_style(font: TTFont, english_style: str) -> str:
+    """取得中文樣式名稱；缺少中文資料時翻譯常見英文字重與斜體名稱。"""
+    if english_style.casefold() not in {"regular", "normal"}:
+        words = re.findall(r"[A-Za-z]+", english_style)
+        translated = [CHINESE_STYLE_NAMES.get(word.casefold(), word) for word in words]
+        return " ".join(dict.fromkeys(translated)).strip() or "一般"
+    localized = _localized_chinese_name(font, 17, 2)
+    if localized:
+        return localized
+    words = re.findall(r"[A-Za-z]+", english_style)
+    translated = [CHINESE_STYLE_NAMES.get(word.casefold(), word) for word in words]
+    result = " ".join(dict.fromkeys(translated)).strip()
+    return result if result and result != english_style else CHINESE_STYLE_NAMES.get(
+        english_style.casefold(), "一般"
+    )
+
+
 def _contains_chinese(font: TTFont) -> bool:
     """判斷字型的 cmap 是否真的含有漢字，而不是只看檔名猜測。"""
     try:
@@ -203,16 +321,31 @@ def _records_from_faces(path: Path, faces: Iterable[TTFont]) -> list[FontRecord]
     for face_index, font in enumerate(faces):
         if not _contains_chinese(font):
             continue
-        family = _debug_name(font, 1) or path.stem
-        style = _debug_name(font, 2) or "Regular"
-        full_name = _debug_name(font, 4) or f"{family} {style}".strip()
-        if not _has_chinese_identity(font, family, full_name):
+        english_family = _debug_name(font, 1) or path.stem
+        english_style = _debug_name(font, 2) or "Regular"
+        english_full_name = _debug_name(font, 4) or f"{english_family} {english_style}".strip()
+        if not _has_chinese_identity(font, english_family, english_full_name):
             continue
+        localized_family = _localized_chinese_name(font, 16, 1)
+        display_name = (
+            localized_family
+            or _fallback_chinese_family(english_family, english_full_name, path)
+        )
+        style_source = english_style
+        if english_style.casefold() in {"regular", "normal"}:
+            weight_match = re.search(
+                r"\b(ExtraLight|Light|Medium|SemiBold|DemiBold|Bold|Black|Heavy|Thin|Italic|Oblique)\b",
+                f"{english_family} {english_full_name}",
+                flags=re.IGNORECASE,
+            )
+            if weight_match:
+                style_source = weight_match.group(1)
         records.append(
             FontRecord(
-                display_name=full_name,
-                family=family,
-                style=style,
+                display_name=display_name,
+                # 英文 family 保留給搜尋與內部測試；使用者看到的是 display_name。
+                family=english_family,
+                style=_localized_style(font, style_source),
                 path=path,
                 face_index=face_index,
             )
