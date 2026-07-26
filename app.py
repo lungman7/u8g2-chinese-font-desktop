@@ -37,7 +37,9 @@ ACID = "#C7FF3E"
 MUTED = "#696B70"
 OLED_OFF = (5, 9, 13)
 OLED_ON = (176, 255, 238)
-OLED_PREVIEW_SCALE = 3
+# 128×64 OLED 只放大一倍：每個實體像素以 2×2 畫面像素呈現，
+# 最終預覽為 256×128，保持原始面板精確的 2:1 寬高比。
+OLED_PREVIEW_SCALE = 2
 
 
 class FontToolApp(tk.Tk):
@@ -258,7 +260,8 @@ class FontToolApp(tk.Tk):
         self.preview_meta.pack(side="right", padx=10)
 
         self.preview_label = tk.Label(panel, bg="#05090D", bd=1, relief="solid")
-        self.preview_label.pack(fill="both", expand=True, ipady=6)
+        # 不讓 Label 隨視窗撐大；它的外框就等於 256×128 模擬面板本身。
+        self.preview_label.pack(anchor="center")
         self._show_blank_preview("正在掃描中文字型…")
 
         self.generate_button = ttk.Button(
