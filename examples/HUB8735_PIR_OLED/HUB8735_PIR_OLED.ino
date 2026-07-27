@@ -25,6 +25,7 @@
 
 #include "font_lishu_32.h"
 #include "font_fangsong_16.h"
+#include "font_fangsong_24.h"
 
 // 人體紅外線感測器的數位輸出接在 HUB-8735 Ultra D20。
 constexpr uint8_t PIR_PIN = 20;
@@ -37,14 +38,13 @@ bool lastPresence = false;
 bool hasPreviousReading = false;
 
 void drawStartupScreen() {
-  // 開機畫面分成三行，每行 16×16 字模，剛好適合 128×64 OLED。
+  // 開機畫面使用 24×24 字型；三行以 20 像素間距排列，完整落在 64 像素高度內。
   oled.clearBuffer();
-  oled.setFont(u8g2_font_fangsong_16);
+  oled.setFont(u8g2_font_fangsong_24);
   oled.setFontPosTop();
   oled.drawUTF8(0, 0, "大家好");
-  oled.drawUTF8(0, 16, "人體感測器，");
-  oled.drawUTF8(0, 32, "龍維明製作");
-  oled.drawUTF8(0, 48, "等待感測");
+  oled.drawUTF8(0, 20, "人體感測器");
+  oled.drawUTF8(0, 40, "龍維明製作");
   oled.sendBuffer();
 }
 
@@ -62,8 +62,9 @@ void drawPresenceScreen(bool presenceDetected) {
 
   // 「有人／無人」兩字使用 32×32 隸書並水平置中，方便遠距離辨識。
   oled.setFont(u8g2_font_lishu_32);
+  oled.setFontPosBaseline();
   int statusWidth = oled.getUTF8Width(statusText);
-  oled.drawUTF8((128 - statusWidth) / 2, 20, statusText);
+  oled.drawUTF8((128 - statusWidth) / 2, 50, statusText);
 
   // 底部保留一行小字，讓使用者知道畫面正在持續讀取 PIR 感測器。
   oled.setFont(u8g2_font_fangsong_16);
