@@ -28,6 +28,28 @@ Set-ExecutionPolicy -Scope Process Bypass
 安裝腳本會建立專案專用 `.venv`、安裝相依套件，並在桌面建立
 `OLED U8g2 中文字型工具.lnk`。之後直接雙擊捷徑即可。
 
+## 獨立執行版本
+
+`release` 目錄可由 `packaging/build_release.ps1` 建立兩種不需安裝 Python 的
+Windows x64 成品：
+
+- `OLED_U8g2_Font_Tool_Portable_版本.zip`：解壓縮後直接執行，適合放在
+  隨身碟或複製到其他 Windows 電腦。
+- `OLED_U8g2_Font_Tool_Setup_版本.exe`：安裝精靈版本，會建立開始功能表
+  捷徑，並可選擇建立桌面捷徑與正常解除安裝。
+
+建置電腦需先在專案 `.venv` 安裝建置相依套件，並安裝 Inno Setup 6；一般
+使用者的電腦不需要這些建置工具。執行以下指令即可同時產生兩種版本：
+
+```powershell
+.\.venv\Scripts\python -m pip install -r requirements-build.txt
+powershell -ExecutionPolicy Bypass -File .\packaging\build_release.ps1
+```
+
+成品不包含任何使用者安裝的字型。程式會在每台電腦上重新讀取該電腦
+Windows Fonts 清單，因此不同電腦顯示的中文字型數量可能不同。
+`release\SHA256SUMS.txt` 可用來確認安裝版與可攜版在複製後沒有損壞。
+
 ## Arduino 使用
 
 1. 在 Arduino IDE 函式庫管理員安裝 `U8g2`。

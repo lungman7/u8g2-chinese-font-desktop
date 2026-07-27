@@ -1,0 +1,14 @@
+OLED U8g2 中文字型工具－可攜版使用說明
+========================================
+
+1. 本版本適用於 64 位元 Windows 10／11，不需要安裝 Python。
+2. 請先解壓縮整個 ZIP，再雙擊 OLED_U8g2_Font_Tool.exe。
+3. 第一次啟動時會掃描該電腦 Windows Fonts 中真正含中文字形的字型，
+   因此不同電腦的字型清單與數量可能不同。
+4. 程式不包含、複製或上傳任何商用字型；只會在本機讀取已安裝字型。
+5. 若 Windows SmartScreen 顯示未知發行者，是因本程式未購買程式碼簽章
+   憑證；請確認檔案來源是本專案的 GitHub Release 或建立者提供的成品。
+6. 產生的 .h 字型庫可以放在 Arduino .ino 同一個資料夾後直接 include。
+
+專案：
+https://github.com/lungman7/u8g2-chinese-font-desktop

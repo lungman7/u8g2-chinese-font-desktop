@@ -1,0 +1,3 @@
+# 只在建立免 Python 的 Windows 發行版本時使用。
+-r requirements.txt
+pyinstaller==6.16.0
